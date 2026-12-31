@@ -15,6 +15,9 @@ if node.found()
   test('indicator', node,
     args: [files('test-indicator.cjs'), meson.project_source_root() / 'src/gnome-shell/indicator.js'],
   )
+  test('image-preview', node,
+    args: [files('test-image-preview.cjs'), meson.project_source_root() / 'src/gnome-shell/imagePreview.js'],
+  )
   test('item-actions', node,
     args: [files('test-item-actions.cjs'), meson.project_source_root() / 'src/gnome-shell/itemActions.js'],
   )

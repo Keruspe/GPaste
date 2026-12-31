@@ -20,6 +20,7 @@ import {addGPasteFooter} from './actions.js';
 import {awaitReply, daemonGone, debugFailure, logFailure, replaceCancellable} from './dependencies.js';
 import {GPasteDummyHistoryItem} from './dummyHistoryItem.js';
 import {GPasteHistorySwitcher} from './historySwitcher.js';
+import {GPasteImagePreview} from './imagePreview.js';
 import {GPasteItem} from './item.js';
 import {GPasteItemActionsItem} from './itemActions.js';
 import {GPasteSearchItem} from './searchItem.js';
@@ -560,10 +561,21 @@ class GPasteIndicator extends Button {
         // viewport (and so Up from the actions reveals the last row).
         item.connect('key-focus-in', () => ensureActorVisibleInScrollView(this._scrollView, item));
         item.connect('actions', (row, shown, fromKeyboard) => this._toggleItemActions(row, shown, fromKeyboard));
+        item.connect('preview', (row, previewed) => this._previewImage(row, previewed));
         // Appended at the end, which leaves open actions under their row.
         this._historySection.addMenuItem(item);
         this._history.push(item);
         return item;
+    }
+
+    // Built for the first image looked at: most openings of the menu see none.
+    _previewImage(row, previewed) {
+        if (previewed) {
+            this._imagePreview ??= new GPasteImagePreview(this.menu.box);
+            this._imagePreview.show(row, row.image);
+        } else {
+            this._imagePreview?.hide(row);
+        }
     }
 
     _clearRows() {
@@ -1273,6 +1285,7 @@ class GPasteIndicator extends Button {
             // Nor reopen on the actions of a row: the focus is the menu's own
             // to hand back here, so they are folded without taking it.
             this._hideItemActions(false);
+            this._imagePreview?.clear();
             // The focus goes with the menu, and a row owed it is not owed it
             // on the next opening, nor is the search.
             this._owedRowFocus = -1;
@@ -1376,6 +1389,8 @@ class GPasteIndicator extends Button {
         St.ThemeContext.get_for_stage(global.stage).disconnectObject(this);
         this._settings.disconnectObject(this);
         this._clearRows();
+        this._imagePreview?.destroy();
+        this._imagePreview = null;
         // The history switcher holds the client too, and a GC may hold it for
         // longer still: its wait is ours to stop. Once our handlers are off
         // it, since stopping moves the presence, and the notify would land on

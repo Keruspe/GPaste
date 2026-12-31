@@ -86,9 +86,12 @@ export class GPasteItem extends PopupMenuItem {
         // 'actions' is what else can be done to the item this row shows: it
         // names that item by its uuid, and says whether the keyboard asked (the
         // menu key) or the pointer did (a right click) -- as a history row does.
+        // 'preview' says whether the row is an image being looked at, which its
+        // `image` then is the bytes of.
         GObject.registerClass({
             Signals: {
                 'actions': {param_types: [GObject.TYPE_STRING, GObject.TYPE_BOOLEAN]},
+                'preview': {param_types: [GObject.TYPE_BOOLEAN]},
             },
         }, this);
 
@@ -124,6 +127,10 @@ export class GPasteItem extends PopupMenuItem {
         // for a new one without the row being refilled, so the row's would not
         // move and both reads would think themselves current.
         this._preview = null;
+        // The encoded image the thumbnail shows, and the one 'preview' was last
+        // emitted for.
+        this._image = null;
+        this._previewed = null;
         // The text the label shows, compared against to skip redundant
         // set_text () calls, and the element-size it was cut to.
         this._displayedText = null;
@@ -237,6 +244,7 @@ export class GPasteItem extends PopupMenuItem {
         // work behind it is worth nothing.
         this._fill?.cancel();
         this._preview?.cancel();
+        this._setImage(null);
         super.destroy();
     }
 
@@ -261,6 +269,10 @@ export class GPasteItem extends PopupMenuItem {
 
     get uuid() {
         return this._uuid;
+    }
+
+    get image() {
+        return this._image;
     }
 
     refresh() {
@@ -394,12 +406,33 @@ export class GPasteItem extends PopupMenuItem {
         }
     }
 
-    _updateActionsVisibility() {
+    _isLookedAt() {
         const focus = global.stage.get_key_focus();
-        const revealed = this.hover || this.active || (focus !== null && this.contains(focus));
+
+        return this.hover || this.active || (focus !== null && this.contains(focus));
+    }
+
+    _updateActionsVisibility() {
+        const revealed = this._isLookedAt();
 
         this._deleteItem.visible = revealed;
         this._favouriteItem.visible = revealed || this._favourited;
+        this._updatePreviewed();
+    }
+
+    _setImage(image) {
+        this._image = image;
+        this._updatePreviewed();
+    }
+
+    _updatePreviewed() {
+        const previewed = this._image !== null && this._isLookedAt() ? this._image : null;
+
+        if (previewed === this._previewed)
+            return;
+
+        this._previewed = previewed;
+        this.emit('preview', previewed !== null);
     }
 
     // The star counts among the buttons a look reveals only while it is one: a
@@ -452,6 +485,7 @@ export class GPasteItem extends PopupMenuItem {
         const cancellable = this._preview = replaceCancellable(this._preview);
 
         this._previewBin.child = null;
+        this._setImage(null);
 
         if (!this._uuid)
             return;
@@ -479,6 +513,7 @@ export class GPasteItem extends PopupMenuItem {
             icon_size: size,
             style: 'margin-right: 6px;',
         });
+        this._setImage(bytes);
     }
 
     _getSwatchSize() {

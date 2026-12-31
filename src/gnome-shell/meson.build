@@ -8,6 +8,7 @@ shell_extension_files = [
   'extension.js',
   'favouriteButton.js',
   'historySwitcher.js',
+  'imagePreview.js',
   'indicator.js',
   'item.js',
   'itemActions.js',
