@@ -183,6 +183,11 @@ error while any other refusal is logged, and the indicator it builds reads the
 extension's `GPaste.Settings` through its `settings` getter, which answers it
 until the extension is disabled.
 
+`image-preview` runs the shipped hover preview over St, GdkPixbuf and layout
+doubles: nothing decoded for a row merely crossed, the size asked for, where it
+goes beside the menu, and a decode landing late showing nothing. `item` checks
+when a row asks for it.
+
 `item-actions` runs the shipped item actions row the same way: the keyboard
 reaching either of its buttons scrolls the row into the history's view, and the
 buttons act on the item the row was opened for.

@@ -118,6 +118,7 @@ function client() {
             return new Promise((resolve, reject) => { this.pending = {resolve, reject}; });
         },
         select(uuid, cancellable, callback) { this.sent.push({method: 'select', uuid, callback}); },
+        get_image() { return Promise.resolve(this.png); },
         delete_item(uuid, cancellable, callback) { this.sent.push({method: 'delete_item', uuid, callback}); },
     };
 }
@@ -288,6 +289,53 @@ runSuite('Item', async () => {
         row.emit('popup-menu');
         row._favouriteItem.emit('popup-menu');
         assert.deepEqual(asked, []);
+    }
+
+    // An image is previewed while its row is looked at, from when its bytes are
+    // there to when either is over, and once for each: a row bound to another
+    // item or destroyed gives its preview up, and one that is no image, or with
+    // the previews turned off, never asks for one.
+    {
+        const bus = client();
+        const row = new context.Item(bus, 50, 1, 1);
+        const asked = [];
+        const look = looked => {
+            row.hover = looked;
+            row.emit('notify::hover');
+        };
+
+        bus.png = {};
+        row.connect('preview', (_row, previewed) => asked.push(previewed));
+        row.setImagesPreview(true, 25);
+
+        look(true);
+        assert.deepEqual(asked, []);
+        await filled(row, bus, 'image', '', context.GPaste.ItemKind.IMAGE);
+        assert.deepEqual(asked, [true]);
+        assert.equal(row.image, bus.png);
+        row.active = true;
+        row.emit('notify::active');
+        look(false);
+        assert.deepEqual(asked, [true]);
+        row.active = false;
+        row.emit('notify::active');
+        assert.deepEqual(asked, [true, false]);
+
+        look(true);
+        row.setIndex(2);
+        await filled(row, bus, 'text', 'text');
+        assert.deepEqual(asked, [true, false, true, false]);
+        assert.equal(row.image, null);
+
+        row.setIndex(1);
+        await filled(row, bus, 'image', '', context.GPaste.ItemKind.IMAGE);
+        row.setImagesPreview(false, 25);
+        assert.deepEqual(asked.splice(0), [true, false, true, false, true, false]);
+
+        row.setImagesPreview(true, 25);
+        await settle();
+        row.destroy();
+        assert.deepEqual(asked, [true, false]);
     }
 
     // A read failing for a row is said at debug level, not as an error.
