@@ -243,6 +243,80 @@ g_paste_image_item_init (GPasteImageItem *self G_GNUC_UNUSED)
 {
 }
 
+/* The dimensions @png declares, without decoding its pixels: %FALSE unless it is
+ * a PNG whose chunks follow one another from its IHDR to its IEND, which bytes
+ * cut short do not. The pixels themselves are not looked at, nor the CRCs. */
+static gboolean
+g_paste_image_item_read_png_dimensions (GBytes *png,
+                                        gint   *width,
+                                        gint   *height)
+{
+    static const guint8 signature[] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+    /* A chunk is its length, its type, its data and its CRC, all but the data
+     * being 4 bytes long. */
+    const gsize overhead = 12;
+    gsize size = 0;
+    const guint8 *data = g_bytes_get_data (png, &size);
+    gboolean has_pixels = FALSE;
+
+    if (size < sizeof (signature) || memcmp (data, signature, sizeof (signature)))
+        return FALSE;
+
+    for (gsize offset = sizeof (signature); size - offset >= overhead;)
+    {
+        const guint8 *chunk = data + offset;
+        const guint8 *type = chunk + 4;
+        guint32 length;
+
+        memcpy (&length, chunk, sizeof (length));
+        length = GUINT32_FROM_BE (length);
+
+        if (length > size - offset - overhead)
+            return FALSE;
+
+        if (offset == sizeof (signature))
+        {
+            guint32 dimensions[2];
+
+            if (memcmp (type, "IHDR", 4) || length != 13)
+                return FALSE;
+
+            memcpy (dimensions, chunk + 8, sizeof (dimensions));
+            dimensions[0] = GUINT32_FROM_BE (dimensions[0]);
+            dimensions[1] = GUINT32_FROM_BE (dimensions[1]);
+
+            if (!dimensions[0] || dimensions[0] > G_MAXINT || !dimensions[1] || dimensions[1] > G_MAXINT)
+                return FALSE;
+
+            *width = (gint) dimensions[0];
+            *height = (gint) dimensions[1];
+        }
+        else if (!memcmp (type, "IDAT", 4))
+            has_pixels = TRUE;
+        else if (!memcmp (type, "IEND", 4))
+            return has_pixels;
+
+        offset += overhead + length;
+    }
+
+    return FALSE;
+}
+
+static void
+g_paste_image_item_describe (GPasteItem *item,
+                             gint        width,
+                             gint        height)
+{
+    /* Translators: strftime format for image timestamps. Rearrange to match your locale's date/time convention. */
+    g_autofree gchar *formatted_date = g_date_time_format (G_PASTE_IMAGE_ITEM (item)->date, _("%m/%d/%y %T"));
+    /* Translators: an image item's dimensions and capture date, shown in history
+     * behind a "[Image, ...]" the drawing client puts around it. %1$d is the
+     * width, %2$d the height, %3$s the formatted date; reorder them freely. */
+    g_autofree gchar *display_string = g_strdup_printf (_("%1$d × %2$d (%3$s)"), width, height, formatted_date);
+
+    g_paste_item_set_display_string (item, g_steal_pointer (&display_string));
+}
+
 static GPasteItem *
 _g_paste_image_item_new (const gchar *cache_path,
                          GDateTime   *date,
@@ -280,16 +354,7 @@ _g_paste_image_item_new (const gchar *cache_path,
 
     g_paste_item_set_value (item, self->checksum);
 
-    /* Translators: strftime format for image timestamps. Rearrange to match your locale's date/time convention. */
-    g_autofree gchar *formatted_date = g_date_time_format (date, _("%m/%d/%y %T"));
-    /* Translators: an image item's dimensions and capture date, shown in history
-     * behind a "[Image, ...]" the drawing client puts around it. %1$d is the
-     * width, %2$d the height, %3$s the formatted date; reorder them freely. */
-    g_autofree gchar *display_string = g_strdup_printf (_("%1$d × %2$d (%3$s)"),
-                                                        gdk_texture_get_width (self->image),
-                                                        gdk_texture_get_height (self->image),
-                                                        formatted_date);
-    g_paste_item_set_display_string (item, g_steal_pointer (&display_string));
+    g_paste_image_item_describe (item, gdk_texture_get_width (self->image), gdk_texture_get_height (self->image));
 
     if (image)
         g_paste_image_item_set_size (item);
@@ -392,6 +457,28 @@ _g_paste_image_item_new_from_bytes (const gchar *cache_path,
                                     GDateTime   *date,
                                     const gchar *checksum)
 {
+    gint width, height;
+
+    /* Decoding is most of what loading a history of screenshots costs, and an
+     * item at rest has no use for the texture: with the checksum known, a PNG's
+     * header tells the rest. A PNG whose pixels turn out damaged is then an item
+     * keeping its bytes, which activating it warns about, rather than a load
+     * refused. */
+    if (checksum && g_paste_image_item_is_checksum (checksum) &&
+        g_paste_image_item_read_png_dimensions (png, &width, &height))
+    {
+        GPasteItem *item = g_paste_item_new (G_PASTE_TYPE_IMAGE_ITEM, checksum);
+        GPasteImageItem *image = G_PASTE_IMAGE_ITEM (item);
+
+        image->cache_path = g_strdup (cache_path);
+        image->date = g_date_time_ref (date);
+        image->checksum = g_strdup (checksum);
+        g_paste_image_item_take_png (item, g_bytes_ref (png));
+        g_paste_image_item_describe (item, width, height);
+
+        return item;
+    }
+
     g_autoptr (GError) error = NULL;
     GdkTexture *texture = gdk_texture_new_from_bytes (png, &error);
 

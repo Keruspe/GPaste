@@ -1711,7 +1711,7 @@ g_paste_sqlite_backend_count_history (GPasteStorageBackend *self,
 {
     g_autofree gchar *history_file_path = g_paste_storage_backend_get_history_file_path (self, name);
     /* Nor under the backend's lock, which a load holds across the key
-     * derivation and the decoding of every image -- and this runs on the main
+     * derivation and the reading of every image -- and this runs on the main
      * loop, which in gnome-shell is the compositor's. A stall no test
      * measures. */
     g_autoptr (sqlite3) db = g_paste_sqlite_backend_open_readonly (history_file_path);
