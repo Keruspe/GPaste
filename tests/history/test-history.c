@@ -1622,6 +1622,68 @@ test_image_capture_does_not_write (void)
     g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
 }
 
+/* An item built from a PNG and its checksum leaves the pixels alone: ones that
+ * do not decode go unnoticed until it is activated, everything else about it
+ * being what decoding them would have given. Without a checksum, or with a PNG
+ * cut short, the bytes are decoded, and refused. */
+static void
+test_image_from_bytes_decodes_lazily (void)
+{
+    if (!g_test_subprocess ())
+    {
+        G_PASTE_TEST_TRAP_SUBPROCESS ("*Failed to load image from its stored bytes*");
+        g_test_trap_assert_stderr_unmatched ("*CRITICAL*");
+        return;
+    }
+
+    G_PASTE_TEST_IN_SUBPROCESS;
+
+    g_autoptr (GBytes) png = test_png_bytes_colored (13, 14, 15);
+    g_autoptr (GDateTime) date = g_date_time_new_from_unix_local (1234567890);
+    g_autoptr (GPasteItem) decoded = g_paste_image_item_new_from_bytes (png, date, NULL);
+    const gchar *checksum = g_paste_image_item_get_checksum (G_PASTE_IMAGE_ITEM (decoded));
+
+    gsize size = 0;
+    const gchar *data = g_bytes_get_data (png, &size);
+    g_autofree gchar *copy = g_memdup2 (data, size);
+    gsize pixels = 0;
+
+    for (gsize i = 0; !pixels && i + 4 < size; ++i)
+    {
+        if (!memcmp (copy + i, "IDAT", 4))
+            pixels = i + 4;
+    }
+    g_assert_cmpuint (pixels, !=, 0);
+    copy[pixels] ^= 0xff;
+
+    g_autoptr (GBytes) damaged = g_bytes_new (copy, size);
+    g_autoptr (GBytes) cut_short = g_bytes_new_from_bytes (png, 0, size - 1);
+
+    g_assert_null (g_paste_image_item_new_from_bytes (damaged, date, NULL));
+    g_assert_null (g_paste_image_item_new_from_bytes (cut_short, date, checksum));
+
+    g_autoptr (GPasteItem) item = g_paste_image_item_new_from_bytes (damaged, date, checksum);
+
+    g_assert_nonnull (item);
+    g_assert_cmpstr (g_paste_item_get_value (item), ==, g_paste_item_get_value (decoded));
+    g_assert_cmpstr (g_paste_item_get_display_string (item), ==, g_paste_item_get_display_string (decoded));
+    g_assert_cmpuint (g_paste_item_get_size (item), ==, g_paste_item_get_size (decoded));
+    g_assert_true (g_paste_item_equals (item, decoded));
+
+    g_paste_item_set_state (item, G_PASTE_ITEM_STATE_ACTIVE);
+    g_assert_null (g_paste_image_item_get_image (G_PASTE_IMAGE_ITEM (item)));
+    g_assert_true (g_paste_image_item_get_png_bytes (G_PASTE_IMAGE_ITEM (item)) == damaged);
+
+    g_autoptr (GPasteItem) genuine = g_paste_image_item_new_from_bytes (png, date, checksum);
+
+    g_assert_null (g_paste_image_item_get_image (G_PASTE_IMAGE_ITEM (genuine)));
+    g_paste_item_set_state (genuine, G_PASTE_ITEM_STATE_ACTIVE);
+
+    g_autofree gchar *pixels_checksum = g_paste_image_item_compute_checksum (g_paste_image_item_get_image (G_PASTE_IMAGE_ITEM (genuine)));
+
+    g_assert_cmpstr (pixels_checksum, ==, checksum);
+}
+
 /* The plain file backend materializes an image's cache file from the item
  * bytes when writing its XML, and reads it back by path -- the item itself
  * knowing only its checksum until a backend hands it a file. */
@@ -8532,6 +8594,7 @@ main (int argc, char *argv[])
     g_test_init (&argc, &argv, NULL);
 
     add_test ("/history/image_capture_does_not_write", test_image_capture_does_not_write);
+    add_test ("/history/image_from_bytes_decodes_lazily", test_image_from_bytes_decodes_lazily);
     add_test ("/history/file_image_materialization", test_file_image_materialization);
     add_test ("/history/history_image_names_no_file", test_history_image_names_no_file);
     add_test ("/history/file_image_per_history", test_file_image_per_history);
